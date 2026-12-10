@@ -1120,6 +1120,90 @@ function phase3(){
     }
   }
 
+  /* ==== mw=7: THE WRITE MAP -- what does the engine DO with the object we hand it? ====
+     mw-series consolidated (mw=2..6, 23+ runs): the +0x68 slot is m_wrapper, the m_ptr
+     is consumed (poison 12/12), m_ptr=FO survives via wrapperMap HIT (toJS cached, no
+     vtable read), m_ptr=full-FontFace kills. mw=2's fake died because its +0x00 carried
+     the SECONDARY vptr in the primary slot -- the wrong table for toJS. mw=7 plants a
+     fake FontFace at lane+0x40 with the PRIMARY vptr (+0x00) and the SEC (+0x08) copied
+     from the real full FontFace head, everything else zero -- the minimum the wrap path
+     actually reads. If the Array.from survives:
+       the engine's writes into the fake land in OUR ArrayBuffer -> a full-lane diff
+       against the planted snapshot yields the WRITE MAP byte by byte, including
+       wherever the ref() increment lands (any offset inside the fake is scanned).
+     Arms: CTRL (restored lane) / A (fake, the write map) / B (poison, the slot proof).
+     Scan is direct JS (no style-read): buf-by-byf diff of all 192 bytes of every buf. */
+  if(qint('mw',0)===7){
+    var foA=window.__F1.FO;
+    if(!foA||foA===0n){bs('F3-MW7-NOFO');}
+    else{
+      var foBase=foA-0x20n;
+      /* 1. read the full FontFace head: primary vptr + SEC + rest */
+      qA(foBase,0x40);
+      var headHex7=window.__readStyle(0x40);restoreBufs();
+      var head7=new Uint8Array(0x40);
+      for(var hh7=0;hh7<0x40;hh7++)head7[hh7]=parseInt(headHex7.substr(hh7*2,2),16);
+      bs('F3-MW7-HEAD-vp='+headHex7.substr(0,16)+'-sec='+headHex7.substr(16,16));
+      /* 2. re-add the lane face so the iterator sees it */
+      var added7=false;try{document.fonts.add(faces[window.__F1.zi]);added7=true;}catch(e){bs('F3-MW7-ADD-ERR');}
+      bs('F3-MW7-ADD-'+added7);
+      /* 3. CTRL: restored lane (alive, 11/11 in the series) */
+      var sz7=-1;try{sz7=document.fonts.size;}catch(e){}
+      bs('F3-MW7-CTRL-GO-size='+sz7);
+      var arrC7=null;
+      try{arrC7=Array.from(document.fonts);}catch(e){bs('F3-MW7-CTRL-THREW');}
+      bs('F3-MW7-CTRL-n='+(arrC7?arrC7.length:-1));
+      /* 4. ARM A: our fake FontFace -- primary vptr + SEC copied, rest zero */
+      restoreBufs();
+      for(var q7=0;q7<bufsL.length;q7++){
+        var vb7=bufsL[q7][0];if(!vb7)continue;
+        for(var z7=0x40;z7<0xC0;z7++)vb7[z7]=0;           /* fake + impl region zeroed */
+        for(var c7=0;c7<16;c7++)vb7[0x40+c7]=head7[c7];    /* fake+0x00 VP primary, +0x08 SEC */
+        put64(vb7,0x68,selfL+0xA0n);                       /* m_wrapper -> our impl */
+        put32(vb7,0xA0,0x1000);put32(vb7,0xA4,0);          /* impl rc */
+        put64(vb7,0xA8,selfL+0x40n);                       /* impl m_ptr = the fake */
+      }
+      /* snapshot every planted buf for the post-write diff */
+      var snaps7=[];
+      for(var q7=0;q7<bufsL.length;q7++){
+        var vb7=bufsL[q7][0];var s7=new Uint8Array(192);
+        if(vb7){for(var i7=0;i7<192;i7++)s7[i7]=vb7[i7];}
+        snaps7.push(s7);
+      }
+      bs('F3-MW7-A-PLANTED-lane='+hex(selfL)+'-fake=+0x40-vp-primary+sec-copied-rest-zero');
+      var arrA7=null;
+      try{arrA7=Array.from(document.fonts);}catch(e){bs('F3-MW7-A-THREW');}
+      bs('F3-MW7-A-AFTER-ITER-n='+(arrA7?arrA7.length:-1));
+      /* 5. THE WRITE MAP: diff every buf, byte by byte, against the plant */
+      var wroteAny=false;
+      for(var q7=0;q7<bufsL.length;q7++){
+        var vb7=bufsL[q7][0];if(!vb7)continue;
+        var out7='';
+        for(var i7=0;i7<192;i7++){
+          if(vb7[i7]!==snaps7[q7][i7]){out7+='+'+i7.toString(16)+':'+snaps7[q7][i7].toString(16)+'>'+vb7[i7].toString(16)+' ';}
+        }
+        if(out7){wroteAny=true;bs('F3-MW7-WRITES-q='+q7+'-'+out7);}
+      }
+      if(!wroteAny){bs('F3-MW7-A-NOWRITE');}
+      bs('F3-MW7-A-SCAN-DONE');
+      setTimeout(function(){bs('F3-MW7-A-ALIVE-1s');},1000);
+      /* 6. ARM B: poison -- the slot+m_ptr proof (12/12 in the series) */
+      restoreBufs();
+      for(var q7=0;q7<bufsL.length;q7++){
+        var vb7=bufsL[q7][0];if(!vb7)continue;
+        put64(vb7,0x68,selfL+0xA0n);
+        put32(vb7,0xA0,0x1000);put32(vb7,0xA4,0);
+        put64(vb7,0xA8,0x400000000000n);
+      }
+      bs('F3-MW7-B-GO-m_ptr=0x400000000000');
+      try{Array.from(document.fonts);}catch(e){bs('F3-MW7-B-THREW');}
+      bs('F3-MW7-B-AFTER-ITER');
+      setTimeout(function(){bs('F3-MW7-B-ALIVE-1s');},1000);
+      bs('F3-MW7-END');
+      return;
+    }
+  }
+
 
   /* ==== JSC ARGS-CHANNEL TEST (§7 lead, 12-02) ====
      00:07 dump: the 6 doubles of setTransform(a..f) sit intact in the JSC

@@ -1,0 +1,13 @@
+Serving https://0.0.0.0:443/
+Authoritative capture: C:\Users\renat\projects\PS5-14.10-Research\tools\browser_runner\beacon_logs\capture-97742eb7-e6c6-4ed7-87e0-51e7aeab1133.jsonl
+Secondary beacon log: C:\Users\renat\projects\PS5-14.10-Research\tools\browser_runner\beacon_logs\beacons_97742eb7-e6c6-4ed7-87e0-51e7aeab1133.log
+[20:09:10] 192.168.50.186 "GET /document/pb/ps5/ HTTP/1.1" 302 -
+[20:09:10] 192.168.50.186 "GET /p676b HTTP/1.1" 200 -
+[33m[2026-11-17 20:09:11.028] BEACON 192.168.50.186: P676-START selective-b haze>=5 r8 target=1[0m
+[20:09:11] 192.168.50.186 "GET /beacon/P676-START%20selective-b%20haze%3E%3D5%20r8%20target%3D1 HTTP/1.1" 204 -
+[20:09:13] 192.168.50.186 "GET /p676b HTTP/1.1" 200 -
+[33m[2026-11-17 20:09:13.685] BEACON 192.168.50.186: P676-START selective-b haze>=5 r8 target=1[0m
+[20:09:13] 192.168.50.186 "GET /beacon/P676-START%20selective-b%20haze%3E%3D5%20r8%20target%3D1 HTTP/1.1" 204 -
+[20:09:15] 192.168.50.186 "GET /p676b HTTP/1.1" 200 -
+[33m[2026-11-17 20:09:15.985] BEACON 192.168.50.186: P676-START selective-b haze>=5 r8 target=1[0m
+[20:09:15] 192.168.50.186 "GET /beacon/P676-START%20selective-b%20haze%3E%3D5%20r8%20target%3D1 HTTP/1.1" 204 -

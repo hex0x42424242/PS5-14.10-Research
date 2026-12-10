@@ -15,18 +15,16 @@ import argparse
 from contextlib import contextmanager
 import datetime
 import http.server
-import json
 import os
 import pathlib
 import shutil
 import ssl
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 try:
     from .capture import CaptureWriter, MAX_BODY_BYTES, decode_request
@@ -37,64 +35,49 @@ ROOT = pathlib.Path(__file__).resolve().parent
 PROJECT = ROOT.parent.parent
 
 STATIC = {
-    '/': ROOT / 'launcher.html',
-    '/p809': PROJECT / 'probes' / 'phase13_webkit' / 'p809-elf-got-reader.html',
-    '/p809v24b.html': PROJECT / 'probes' / 'phase13_webkit' / 'p809v24b.html',
-    '/p809v24b': PROJECT / 'probes' / 'phase13_webkit' / 'p809v24b.html',
-    '/p809v25d.html': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25d.html',
-    '/p809v25d': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25d.html',
-    '/p809v25e.html': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25e.html',
-    '/p809v25e': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25e.html',
-    '/p809v25e37.html': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25e37.html',
-    '/p809v25e37': PROJECT / 'probes' / 'phase13_webkit' / 'p809v25e37.html',
-    '/p811-addrof-read.html': PROJECT / 'probes' / 'phase13_webkit' / 'p811-addrof-read.html',
-    '/p811-addrof-read': PROJECT / 'probes' / 'phase13_webkit' / 'p811-addrof-read.html',
-    '/p811': PROJECT / 'probes' / 'phase13_webkit' / 'p811-addrof-read.html',
-    '/p812-heap-scan.html': PROJECT / 'probes' / 'phase13_webkit' / 'p812-heap-scan.html',
-    '/p812-heap-scan': PROJECT / 'probes' / 'phase13_webkit' / 'p812-heap-scan.html',
-    '/p812': PROJECT / 'probes' / 'phase13_webkit' / 'p812-heap-scan.html',
-    '/p813-arw-read.html': PROJECT / 'probes' / 'phase13_webkit' / 'p813-arw-read.html',
-    '/p813-arw-read': PROJECT / 'probes' / 'phase13_webkit' / 'p813-arw-read.html',
-    '/p813v2-feng-shui.html': PROJECT / 'probes' / 'phase13_webkit' / 'p813v2-feng-shui.html',
-    '/p813v2-feng-shui': PROJECT / 'probes' / 'phase13_webkit' / 'p813v2-feng-shui.html',
-    '/p813': PROJECT / 'probes' / 'phase13_webkit' / 'p813v2-feng-shui.html',
-    '/p814-ur-fengshui.html': PROJECT / 'probes' / 'phase13_webkit' / 'p814-ur-fengshui.html',
-    '/p814-ur-fengshui': PROJECT / 'probes' / 'phase13_webkit' / 'p814-ur-fengshui.html',
-    '/p814': PROJECT / 'probes' / 'phase13_webkit' / 'p814-ur-fengshui.html',
-    '/p815-wide-rs.html': PROJECT / 'probes' / 'phase13_webkit' / 'p815-wide-rs.html',
-    '/p815-wide-rs': PROJECT / 'probes' / 'phase13_webkit' / 'p815-wide-rs.html',
-    '/p815': PROJECT / 'probes' / 'phase13_webkit' / 'p815-wide-rs.html',
-    '/p816-diag.html': PROJECT / 'probes' / 'phase13_webkit' / 'p816-diag.html',
-    '/p816-diag': PROJECT / 'probes' / 'phase13_webkit' / 'p816-diag.html',
-    '/p816': PROJECT / 'probes' / 'phase13_webkit' / 'p816-diag.html',
-    '/p810-gadget-scan.html': PROJECT / 'probes' / 'phase13_webkit' / 'p810-gadget-scan.html',
-    '/p810-gadget-scan': PROJECT / 'probes' / 'phase13_webkit' / 'p810-gadget-scan.html',
-    '/p810': PROJECT / 'probes' / 'phase13_webkit' / 'p810-gadget-scan.html',
-    '/p804': PROJECT / 'probes' / 'phase13_webkit' / 'p804-vtable-verify.html',
-    '/p808': PROJECT / 'probes' / 'phase13_webkit' / 'p808-gadget-scan.html',
-    '/p807': PROJECT / 'probes' / 'phase13_webkit' / 'p807-base-discovery.html',
-    '/p691': PROJECT / 'probes' / 'phase13_webkit' / 'p691-walk-forge-fixed.html',
-    '/p690': PROJECT / 'probes' / 'phase13_webkit' / 'p690-walk-forge-oracle.html',
-    '/p689': PROJECT / 'probes' / 'phase13_webkit' / 'p689-walk-trigger-oracle.html',
-    '/p688-full': PROJECT / 'probes' / 'phase13_webkit' / 'p688-freelist-exhaustion.html',
-    '/p686': PROJECT / 'probes' / 'phase13_webkit' / 'p686-fontface-impl-bisect.html',
-    '/p688': PROJECT / 'probes' / 'phase13_webkit' / 'p688-freelist-exhaustion.html',
-    '/p688b': PROJECT / 'probes' / 'phase13_webkit' / 'p688b-freelist-exhaust-leak.html',
-    '/p685': PROJECT / 'probes' / 'phase13_webkit' / 'p685-fontface-walk-dispatch.html',
-    '/p684': PROJECT / 'probes' / 'phase13_webkit' / 'p684-canvas-ab-identify-reclaimer.html',
-    '/p683': PROJECT / 'probes' / 'phase13_webkit' / 'p683-canvas-ab-property-sweep.html',
-    '/p687': PROJECT / 'probes' / 'phase13_webkit' / 'p687-canvas-ab-safe-access.html',
-    '/p681': PROJECT / 'probes' / 'phase13_webkit' / 'p681-canvas-ab-reclaim-arbread.html',
-    '/p680': PROJECT / 'probes' / 'phase13_webkit' / 'p680-fontface-leak-canvas-read.html',
-    '/p679': PROJECT / 'probes' / 'phase13_webkit' / 'p679-double-uaf-cross-type.html',
-    '/p678': PROJECT / 'probes' / 'phase13_webkit' / 'p678-canvas-uaf-pattern-leak.html',
-    '/p677': PROJECT / 'probes' / 'phase13_webkit' / 'p677-canvas-uaf-getimagedata-leak.html',
-    '/p676': PROJECT / 'probes' / 'phase13_webkit' / 'p676-resizable-ab-heap-leak.html',
-    '/p675': PROJECT / 'probes' / 'phase13_webkit' / 'p675-datalist-uaf-click.html',
-    '/p674': PROJECT / 'probes' / 'phase13_webkit' / 'p674-multi-cve-safari26-27.html',
-    '/p673': PROJECT / 'probes' / 'phase13_webkit' / 'p673-transformstream-type-confusion.html',
-    '/p672': PROJECT / 'probes' / 'phase13_webkit' / 'p672-wasm-sab-feature-detect.html',
-    '/p671': PROJECT / 'probes' / 'phase13_webkit' / 'p671-private-fields-seal-freeze.html',
+    '/' : PROJECT / 'probes' / 'phase13_webkit' / 'p689-decider8294.html',
+    '/p688': PROJECT / 'probes' / 'phase13_webkit' / 'p688-wscan.html',
+    '/p687': PROJECT / 'probes' / 'phase13_webkit' / 'p687-tneighbors.html',
+    '/p686': PROJECT / 'probes' / 'phase13_webkit' / 'p686-heaporacle.html',
+    '/p685': PROJECT / 'probes' / 'phase13_webkit' / 'p685-variantseed.html',
+    '/p684': PROJECT / 'probes' / 'phase13_webkit' / 'p684-realfont.html',
+    '/p683': PROJECT / 'probes' / 'phase13_webkit' / 'p683-timerfire.html',
+    '/f.woff2': ROOT / 'p684.woff2',
+    '/p682': PROJECT / 'probes' / 'phase13_webkit' / 'p682-wvector.html',
+    '/p681': PROJECT / 'probes' / 'phase13_webkit' / 'p681-partialkeep.html',
+    '/p680': PROJECT / 'probes' / 'phase13_webkit' / 'p680-dyncorridor.html',
+    '/p679': PROJECT / 'probes' / 'phase13_webkit' / 'p679-doublecorridor.html',
+    '/p678b': PROJECT / 'probes' / 'phase13_webkit' / 'p678b-slowcadence.html',
+    '/p678': PROJECT / 'probes' / 'phase13_webkit' / 'p678-multihit.html',
+    '/h10': PROJECT / 'probes' / 'phase13_webkit' / 'p677-h10.html',
+    '/h12': PROJECT / 'probes' / 'phase13_webkit' / 'p677-h12.html',
+    '/h8': PROJECT / 'probes' / 'phase13_webkit' / 'p677-h8.html',
+    '/h16': PROJECT / 'probes' / 'phase13_webkit' / 'p677-h16.html',
+    '/p676b': PROJECT / 'probes' / 'phase13_webkit' / 'p676b-haze5.html',
+    '/p575b-canvasboot.js': ROOT / 'p575b-canvasboot.js',
+    '/p553': ROOT / 'p553.html',
+    '/p676': PROJECT / 'probes' / 'phase13_webkit' / 'p676-selective.html',
+    '/p675': PROJECT / 'probes' / 'phase13_webkit' / 'p675-status.html',
+    '/p674': PROJECT / 'probes' / 'phase13_webkit' / 'p674-rcseed.html',
+    '/p673': PROJECT / 'probes' / 'phase13_webkit' / 'p673-groom.html',
+    '/p672': PROJECT / 'probes' / 'phase13_webkit' / 'p672-rcsweep.html',
+    '/p671': PROJECT / 'probes' / 'phase13_webkit' / 'p671-rcinflate.html',
+    '/p670': PROJECT / 'probes' / 'phase13_webkit' / 'p670-nulltable.html',
+    '/p669': PROJECT / 'probes' / 'phase13_webkit' / 'p669-clamp.html',
+    '/zero': PROJECT / 'probes' / 'phase13_webkit' / 'p668v-zero.html',
+    '/size': PROJECT / 'probes' / 'phase13_webkit' / 'p668v-size.html',
+    '/skip': PROJECT / 'probes' / 'phase13_webkit' / 'p668v-skip.html',
+    '/p667': PROJECT / 'probes' / 'phase13_webkit' / 'p667-keepspray.html',
+    '/p666': PROJECT / 'probes' / 'phase13_webkit' / 'p666-batch-forensics.html',
+    '/nosp': PROJECT / 'probes' / 'phase13_webkit' / 'p666v-nosp.html',
+    '/sp12': PROJECT / 'probes' / 'phase13_webkit' / 'p666v-sp12.html',
+    '/p665': PROJECT / 'probes' / 'phase13_webkit' / 'p665-r1death-bisect.html',
+    '/p664': PROJECT / 'probes' / 'phase13_webkit' / 'p664-fullwindow-forensics.html',
+    '/p663': PROJECT / 'probes' / 'phase13_webkit' / 'p663-groom-distance.html',
+    '/p656j2': PROJECT / 'probes' / 'phase13_webkit' / 'p656j2-landing-proof.html',
+    '/p656j4': PROJECT / 'probes' / 'phase13_webkit' / 'p656j4-landing-proof.html',
+    '/probe/p172-jsc-corpus-runner.js': ROOT / 'p172-runner-standalone.html',
+    '/p172-body.js': PROJECT / 'probes' / 'phase13_webkit' / 'p172-jsc-corpus-runner.js',
     '/p660': PROJECT / 'probes' / 'phase13_webkit' / 'p660-webkit-fingerprint-2026.html',
     '/p659': PROJECT / 'probes' / 'phase13_webkit' / 'p659-yarr-backreference-oob-leak.html',
     '/p658': PROJECT / 'probes' / 'phase13_webkit' / 'p658-statestack-realloc-alias.html',
@@ -140,62 +123,24 @@ STATIC = {
     '/launcher.html': ROOT / 'launcher.html',
     '/p550.html': ROOT / 'p550.html',
     '/p550.js': PROJECT / 'probes' / 'phase13_webkit' / 'p550-canvas-uaf-transform-leak.js',
-    '/p553.html': ROOT / 'p553.html',
     '/p553.js': PROJECT / 'probes' / 'phase13_webkit' / 'p553-canvas-uaf-write-confirm.js',
     '/fuzz.html': ROOT / 'fuzz.html',
 }
+from routes_p689 import P689_ROUTES
+STATIC.update(P689_ROUTES)
 
 MIME = {'.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp'}
 
 LOG_DIR = ROOT / 'beacon_logs'
 
-# p686 census state: tracked server-side because a crash restart invalidates
-# the stored T/impl (they are heap addresses of the dead process). The page
-# polls /p686state BEFORE beaoning its own START; a pending START with no
-# ALIVE since means the previous load died -> that load must re-prime.
-P686_STATE = {'pendingArm': None, 'alive': False, 'armFrom': None,
-                'mode': None}
-# START records the arm and clears alive; ALIVE sets it. A query that finds a
-# pending arm with alive still False is reporting that arm's load died.
-# The page never advances the arm from the death report: an arm load stores
-# its successor before it runs, and a dead prime is retried at the same label.
-# Only the operator (GET /p686reset=1) clears the state.
-
-# p688 freelist exhaustion state: simpler than p686 — no death detection
-# needed for the base probe, but the page can request mode=reclaim via
-# /p688reset=1&mode=reclaim to isolate freelist behavior.
-P688_STATE = {'pendingArm': None, 'alive': False, 'armFrom': None,
-                'mode': None}
-
-# p689 walk-trigger oracle state: same shape as p686. A crash restart
-# invalidates the leaked T/W pair (heap addresses of the dead process), so
-# the page polls /p689state before beaconing its own START; a pending arm
-# with alive still False means that arm's load died and the next load must
-# re-prime.
-P689_STATE = {'pendingArm': None, 'alive': False, 'armFrom': None,
-                'mode': None}
-
-P690_STATE = {'pendingArm': None, 'alive': False, 'armFrom': None,
-                'mode': None}
-
-P807_STATE = {
-    'phase': 'idle',      # idle | coarse | fine | header | base-coarse | base-fine | base-scan | done
-    'scanAddr': None,     # current scan address (int)
-    'lastOk': None,       # last address that returned data (int)
-    'lastCrash': None,    # last address that crashed (int)
-    'vp': None,           # VP from walk chain (int)
-    's2': None,           # s2 (lowest code addr) from walk chain (int)
-    'base': None,         # discovered base address (int)
-    'rva': None,          # VP - base once found (int)
-    'step': 0x400000,     # current step size
-    'done': False,
-    'armed': None,        # address armed for current read
-    'armDelta': None,     # VP - armed address (survives ASLR re-randomization)
-    'okDelta': None,      # VP - lastOk (VP-relative, survives reboot)
-    'crashDelta': None,   # VP - lastCrash (VP-relative)
-    'boundary': None,     # VP - .text/.rodata boundary (VP-relative delta, set after header phase)
-    'alive': False,       # reset on ARM, set on ALIVE
-}
+# Guide auto-reloads `/` every ~1.5s. A fast NOLEAK probe then saturates
+# the 192B lane and reclaim never lands. One-shot: first N homes go to the
+# live probe; later homes park on p676b.
+HOME_SHOT = '/p575b?f=3&k=1024&pf=12000&pw=250&sn=1&mw=7'
+HOME_PARK = '/p676b'
+_home_lock = threading.Lock()
+_home_remaining = 0  # start parked; GET /arm-p693 before a single Guide open
+_p693_remaining = 0  # Guide reloads /p693?? directly after the first 302
 
 
 _LOG_ESCAPES = str.maketrans({
@@ -226,16 +171,9 @@ def _safe_file(base, relative):
     return candidate if candidate.is_file() else None
 
 
-def _reset_requested(parsed, name):
-    """Accept the documented path form and the operator query form exactly."""
-    if parsed.path == "/" + name + "=1":
-        return True
-    return parse_qs(parsed.query).get(name) == ["1"]
-
-
 def generate_self_signed(certfile, keyfile):
     if shutil.which('openssl') is None:
-        _safe_print('openssl not found — provide --cert and --key manually', file=sys.stderr)
+        _safe_print('openssl not found ? provide --cert and --key manually', file=sys.stderr)
         sys.exit(1)
     _safe_print('Generating self-signed cert for ps5.np.playstation.net ...')
     subprocess.run([
@@ -307,7 +245,6 @@ class CaptureHTTPServer(http.server.HTTPServer):
         self.first_error = None
         self.secondary_error = None
         self.response_error = None
-        self.allow_reuse_address = True
         super().__init__(address, handler)
 
     def handle_error(self, request, client_address):
@@ -316,88 +253,16 @@ class CaptureHTTPServer(http.server.HTTPServer):
         _safe_print('Request failed; capture will remain unclosed.', file=sys.stderr)
 
 
-class _HeaderDeadlineReader:
-    """Bound header readline calls while retaining the original buffered stream.
-
-    peek() lets socket-backed readers consume available bytes in chunks without
-    waiting for a whole header line. BytesIO fixtures use a one-byte fallback.
-    No bytes beyond the requested line are consumed, including buffered bodies.
-    """
-    def __init__(self, source, connection, seconds):
-        self.source = source
-        self.connection = connection
-        self.previous_timeout = connection.gettimeout()
-        self.deadline = time.monotonic() + seconds
-        self.active = True
-
-    def finish(self):
-        self.active = False
-        self.connection.settimeout(self.previous_timeout)
-
-    def _check(self):
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError('overall request header deadline')
-        idle = self.previous_timeout
-        self.connection.settimeout(remaining if idle is None else min(idle, remaining))
-
-    def readline(self, limit=-1):
-        if not self.active:
-            return self.source.readline(limit)
-        chunks = bytearray()
-        while limit < 0 or len(chunks) < limit:
-            self._check()
-            if hasattr(self.source, 'peek'):
-                available = self.source.peek(1)
-                self._check()
-                if not available:
-                    break
-                newline = available.find(b'\n')
-                size = newline + 1 if newline >= 0 else len(available)
-                if limit >= 0:
-                    size = min(size, limit - len(chunks))
-            else:
-                size = 1
-            chunk = self.source.read(size)
-            self._check()
-            if not chunk:
-                break
-            chunks.extend(chunk)
-            if chunk.endswith(b'\n'):
-                break
-        return bytes(chunks)
-
-    def __getattr__(self, name):
-        return getattr(self.source, name)
-
-
 class ProbeHandler(http.server.BaseHTTPRequestHandler):
     server_version = 'PS5Probe/1.0'
-    timeout = 5.0  # socket/header idle timeout
-    header_deadline = 10.0  # request line and all headers share one budget
+    timeout = 5.0  # socket/header idle timeout; not an overall header deadline
     body_read_timeout = 5.0
     body_deadline = 10.0
     log_file = None  # retained for compatibility with standalone display consumers
     log_lock = threading.Lock()
 
-    def handle_one_request(self):
-        original = self.rfile
-        reader = _HeaderDeadlineReader(original, self.connection, self.header_deadline)
-        self.rfile = reader
-        try:
-            super().handle_one_request()
-        finally:
-            self.rfile = original
-            try:
-                reader.finish()
-            except OSError:
-                pass  # a timed-out or disconnected client must not poison capture
-
     def parse_request(self):
-        try:
-            parsed = super().parse_request()
-        finally:
-            self.rfile.finish()  # body reads use their separate deadline
+        parsed = super().parse_request()
         if parsed:
             if self.request_version == 'HTTP/0.9':
                 self.request_version = 'HTTP/1.0'  # send an explicit error response
@@ -538,6 +403,7 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
         self._reply(204)
 
     def do_GET(self):
+        global _home_remaining, _p693_remaining
         try:
             parsed = urlsplit(self.raw_target)
         except ValueError:
@@ -552,220 +418,44 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
             suffix = path.split('/ps5/', 1)[1]
             path = '/' + suffix
 
-        if path == '/p686state':
-            died = (not P686_STATE['alive']) and P686_STATE['pendingArm'] is not None
-            body = json.dumps({'died': died, 'deadArm': P686_STATE['pendingArm'],
-                               'armFrom': P686_STATE['armFrom'],
-                               'mode': P686_STATE['mode']}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
+        if path == '/arm-p693':
+            with _home_lock:
+                _home_remaining = 1
+                _p693_remaining = 1
+            _safe_print('[home] re-armed: next / and /p693 once, then park p676b')
+            self._reply(204)
             return
 
-        # p686 operator reset: GET /p686reset=1 clears the census state, so a
-        # new campaign can start without touching the console. The page calls
-        # it once at its load cap, together with its own localStorage reset.
-        if _reset_requested(parsed, 'p686reset'):
-            qs = parse_qs(parsed.query)
-            P686_STATE['pendingArm'] = None
-            P686_STATE['alive'] = False
-            # Operator rewind: `&arm=N` forces the next page load to restart
-            # the arm series at index N; `&arm=clear` drops the override. The
-            # page consumes it once and then clears it itself.
-            if 'arm' in qs:
-                raw = qs['arm'][0]
-                if raw == 'clear':
-                    P686_STATE['armFrom'] = None
+        if path in ('/', ''):
+            with _home_lock:
+                if _home_remaining > 0:
+                    _home_remaining -= 1
+                    _sep = '&' if '?' in HOME_SHOT else '?'
+                    loc = HOME_SHOT + _sep + 'cb=' + str(int(time.time() * 1000) % 100000)  # cache-buster: the Guide browser caches 302 targets across reloads/restores (rcw=4096 incident 00:24)
+                    left = _home_remaining
                 else:
-                    try:
-                        P686_STATE['armFrom'] = int(raw, 0)
-                    except ValueError:
-                        pass
-            if 'mode' in qs:
-                P686_STATE['mode'] = qs['mode'][0]
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Content-Length', 2)
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(b'OK')
+                    loc = HOME_PARK
+                    left = 0
+            _safe_print(f'[home] 302 {loc} (shots left={left})')
+            with self._static_response_output():
+                self.send_response(302)
+                self.send_header('Location', loc)
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
             return
 
-        # p688 freelist exhaustion state: GET /p688state
-        if path == '/p688state':
-            died = (not P688_STATE['alive']) and P688_STATE['pendingArm'] is not None
-            body = json.dumps({'died': died, 'deadArm': P688_STATE['pendingArm'],
-                               'armFrom': P688_STATE['armFrom'],
-                               'mode': P688_STATE['mode']}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        # p688 operator reset: GET /p688reset=1
-        if _reset_requested(parsed, 'p688reset'):
-            qs = parse_qs(parsed.query)
-            P688_STATE['pendingArm'] = None
-            P688_STATE['alive'] = False
-            if 'arm' in qs:
-                raw = qs['arm'][0]
-                if raw == 'clear':
-                    P688_STATE['armFrom'] = None
-                else:
-                    try:
-                        P688_STATE['armFrom'] = int(raw, 0)
-                    except ValueError:
-                        pass
-            if 'mode' in qs:
-                P688_STATE['mode'] = qs['mode'][0]
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Content-Length', 2)
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(b'OK')
-            return
-
-        # p689 walk-trigger oracle state: GET /p689state
-        if path == '/p689state':
-            died = (not P689_STATE['alive']) and P689_STATE['pendingArm'] is not None
-            body = json.dumps({'died': died, 'deadArm': P689_STATE['pendingArm'],
-                               'armFrom': P689_STATE['armFrom'],
-                               'mode': P689_STATE['mode']}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        # p689 operator reset / rewind: GET /p689reset=1[&arm=N|&arm=clear]
-        if _reset_requested(parsed, 'p689reset'):
-            qs = parse_qs(parsed.query)
-            P689_STATE['pendingArm'] = None
-            P689_STATE['alive'] = False
-            if 'arm' in qs:
-                raw = qs['arm'][0]
-                if raw == 'clear':
-                    P689_STATE['armFrom'] = None
-                else:
-                    try:
-                        P689_STATE['armFrom'] = int(raw, 0)
-                    except ValueError:
-                        pass
-            if 'mode' in qs:
-                P689_STATE['mode'] = qs['mode'][0]
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Content-Length', 2)
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(b'OK')
-            return
-
-        # p690 walk-forge-oracle state: GET /p690state
-        if path == '/p690state':
-            died = (not P690_STATE['alive']) and P690_STATE['pendingArm'] is not None
-            body = json.dumps({'died': died, 'deadArm': P690_STATE['pendingArm'],
-                               'armFrom': P690_STATE['armFrom'],
-                               'mode': P690_STATE['mode']}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        # p690 operator reset: GET /p690reset=1
-        if _reset_requested(parsed, 'p690reset'):
-            qs = parse_qs(parsed.query)
-            P690_STATE['pendingArm'] = None
-            P690_STATE['alive'] = False
-            if 'arm' in qs:
-                raw = qs['arm'][0]
-                if raw == 'clear':
-                    P690_STATE['armFrom'] = None
-                else:
-                    try:
-                        P690_STATE['armFrom'] = int(raw, 0)
-                    except ValueError:
-                        pass
-            if 'mode' in qs:
-                P690_STATE['mode'] = qs['mode'][0]
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Content-Length', 2)
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(b'OK')
-            return
-
-        # p807 base discovery state: GET /p807state (also /p710state for compat)
-        if path in ('/p807state', '/p710state'):
-            died = (P807_STATE['armed'] is not None and not P807_STATE['alive']
-                    and P807_STATE['phase'] != 'idle')
-            body = json.dumps({
-                'phase': P807_STATE['phase'],
-                'scanAddr': hex(P807_STATE['scanAddr']) if P807_STATE['scanAddr'] is not None else None,
-                'lastOk': hex(P807_STATE['lastOk']) if P807_STATE['lastOk'] is not None else None,
-                'lastCrash': hex(P807_STATE['lastCrash']) if P807_STATE['lastCrash'] is not None else None,
-                'vp': hex(P807_STATE['vp']) if P807_STATE['vp'] is not None else None,
-                's2': hex(P807_STATE['s2']) if P807_STATE['s2'] is not None else None,
-                'base': hex(P807_STATE['base']) if P807_STATE['base'] is not None else None,
-                'rva': hex(P807_STATE['rva']) if P807_STATE['rva'] is not None else None,
-                'step': P807_STATE['step'],
-                'done': P807_STATE['done'],
-                'died': died,
-                'deadArm': hex(P807_STATE['armed']) if died and P807_STATE['armed'] is not None else None,
-                'armDelta': P807_STATE['armDelta'],
-                'okDelta': P807_STATE['okDelta'],
-                'crashDelta': P807_STATE['crashDelta'],
-                'boundary': P807_STATE['boundary'],
-            }).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        # p807 reset: GET /p807reset (also /p710reset for compat)
-        if path in ('/p807reset', '/p710reset'):
-            P807_STATE.update({'phase': 'idle', 'scanAddr': None, 'lastOk': None,
-                'lastCrash': None, 'vp': None, 's2': None, 'base': None,
-                'rva': None, 'step': 0x400000, 'done': False, 'armed': None,
-                'armDelta': None, 'okDelta': None, 'crashDelta': None,
-                'boundary': None, 'alive': False})
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Content-Length', 2)
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(b'OK')
-            return
-
-        if path == '/beacon' or path.startswith('/beacon/'):
-            if path == '/beacon':
-                qs = parse_qs(parsed.query)
-                msg = qs.get('m', [''])[0]
-            else:
-                from urllib.parse import unquote
-                msg = unquote(path[len('/beacon/'):])
-            self._log_beacon(msg)
-            self.send_response(204)
-            self.send_header('Content-Length', '0')
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            return
+        if path == '/p693':
+            with _home_lock:
+                serve_p693 = _p693_remaining > 0
+                if serve_p693:
+                    _p693_remaining -= 1
+                    left = _p693_remaining
+            if not serve_p693:
+                # 204: do not navigate the in-flight p693 tab to p676b.
+                _safe_print('[home] 204 /p693 spent (hold tab)')
+                self._reply(204)
+                return
+            _safe_print(f'[home] serving /p693 (shots left={left})')
 
         target = STATIC.get(path)
         if target and target.is_file():
@@ -811,6 +501,22 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(data)
                 return
 
+        if path.startswith('/corpus/'):
+            corpus_path = _safe_file(
+                PROJECT / 'results' / 'webkit' / 'corpus', path[len('/corpus/'):]
+            )
+            if corpus_path:
+                data = corpus_path.read_bytes()
+                ext = corpus_path.suffix
+                mime = MIME.get(ext, 'application/octet-stream')
+                self.send_response(200)
+                self.send_header('Content-Type', mime + '; charset=utf-8')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
         probe_file = _safe_file(
             PROJECT / 'probes' / 'phase13_webkit', path.lstrip('/')
         )
@@ -841,94 +547,6 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
             self._reply(404)
 
     def _log_beacon(self, msg):
-        try:
-            if msg.startswith('P686-START'):
-                m = re.search(r'arm=(-?\d+)', msg)
-                P686_STATE['pendingArm'] = int(m.group(1)) if m else None
-                P686_STATE['alive'] = False
-            elif msg.startswith('P686-ALIVE'):
-                P686_STATE['alive'] = True
-            elif msg.startswith('P688-START'):
-                m = re.search(r'arm=(-?\d+)', msg)
-                P688_STATE['pendingArm'] = int(m.group(1)) if m else None
-                P688_STATE['alive'] = False
-            elif msg.startswith('P688-ALIVE'):
-                P688_STATE['alive'] = True
-            elif msg.startswith('P689-START'):
-                m = re.search(r'arm=(-?\d+)', msg)
-                P689_STATE['pendingArm'] = int(m.group(1)) if m else None
-                P689_STATE['alive'] = False
-            elif msg.startswith('P689-ALIVE'):
-                P689_STATE['alive'] = True
-            elif msg.startswith('P690-START'):
-                m = re.search(r'arm=(-?\d+)', msg)
-                P690_STATE['pendingArm'] = int(m.group(1)) if m else None
-                P690_STATE['alive'] = False
-            elif msg.startswith('P690-ALIVE'):
-                P690_STATE['alive'] = True
-            elif msg.startswith('P807-ARM-'):
-                if P807_STATE['armed'] is not None and not P807_STATE['alive']:
-                    P807_STATE['lastCrash'] = P807_STATE['armed']
-                m = re.search(r'addr=(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['armed'] = int(m.group(1), 16)
-                    P807_STATE['alive'] = False
-            elif msg.startswith('P807-ALIVE'):
-                P807_STATE['alive'] = True
-            elif msg.startswith('P807-READ-'):
-                m = re.search(r'addr=(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['lastOk'] = int(m.group(1), 16)
-                    P807_STATE['alive'] = True
-            elif msg.startswith('P807-VP-'):
-                m = re.search(r'VP=(0x[0-9a-fA-F]+),s2=(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['vp'] = int(m.group(1), 16)
-                    P807_STATE['s2'] = int(m.group(2), 16)
-            elif msg.startswith('P807-PHASE-'):
-                m = re.search(r'PHASE-([\w-]+)', msg)
-                if m:
-                    P807_STATE['phase'] = m.group(1)
-            elif msg.startswith('P807-BASE-'):
-                m = re.search(r'BASE-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['base'] = int(m.group(1), 16)
-                    P807_STATE['done'] = True
-                    P807_STATE['phase'] = 'done'
-            elif msg.startswith('P807-STEP-'):
-                m = re.search(r'STEP-(\d+)', msg)
-                if m:
-                    P807_STATE['step'] = int(m.group(1))
-            elif msg.startswith('P807-SCAN-'):
-                m = re.search(r'SCAN-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['scanAddr'] = int(m.group(1), 16)
-            elif msg.startswith('P807-LASTCRASH-'):
-                m = re.search(r'LASTCRASH-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['lastCrash'] = int(m.group(1), 16)
-            elif msg.startswith('P807-OKDELTA-'):
-                m = re.search(r'OKDELTA-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['okDelta'] = int(m.group(1), 16)
-            elif msg.startswith('P807-CRASHDELTA-'):
-                m = re.search(r'CRASHDELTA-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['crashDelta'] = int(m.group(1), 16)
-            elif msg.startswith('P807-ARMDELTA-'):
-                m = re.search(r'ARMDELTA-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['armDelta'] = int(m.group(1), 16)
-            elif msg.startswith('P807-BSAVE-'):
-                m = re.search(r'BSAVE-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['boundary'] = int(m.group(1), 16)
-            elif msg.startswith('P807-RVA-'):
-                m = re.search(r'RVA-(0x[0-9a-fA-F]+)', msg)
-                if m:
-                    P807_STATE['rva'] = int(m.group(1), 16)
-        except Exception:
-            pass
         ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
         line = f'[{ts}] BEACON {self.client_address[0]}: {_escape_log_value(msg)}'
         _safe_print(f'\033[33m{line}\033[0m')
@@ -1013,3 +631,6 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
+
+
