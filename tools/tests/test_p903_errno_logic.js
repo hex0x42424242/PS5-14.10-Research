@@ -115,6 +115,7 @@ function runScenario(mode) {
   let prev = [];
   try {
     for (let round = 0; round < 24; round++) {
+      if (kernel.dead) break;                           // a dead process runs no further round
       if (round > 0) { api.gt.POC_ROUND = round; api.gt.POC_PREV = prev; }
       const plan = api.run() || [];
       rounds.push({ round, plan, completed: false });
