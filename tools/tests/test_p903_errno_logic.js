@@ -34,7 +34,7 @@ const coreSrc = fs.readFileSync(path.join(GALB, 'core.js'), 'utf8');
 const convSrc = coreSrc.slice(coreSrc.indexOf('function to_number'), coreSrc.indexOf('//#endregion', coreSrc.indexOf('function to_number')));
 
 const STAGE_SIZE = 0x20000, BACKING = 0x10003a6000;
-const SYSCALL = { getpid: 0x14 };
+const SYSCALL = { getpid: 0x14, getuid: 0x18 };   // the two the probe names from core.js
 const NEG1 = 0xffffffffffffffffn;
 const ERRNO_SLOT = BigInt(BACKING) + 0x2000n;    // the thread's errno slot: an address inside the stage for the model
 const ERRNO_OFF = 0x2000;                        // the same slot as a stage offset, for the DataView
@@ -55,6 +55,8 @@ function makeKernel(mode, state) {
       }
       if (address !== T.syscall_wrapper) throw new Error('UNEXPECTED-ADDRESS-0x' + address.toString(16));
       if (rax === SYSCALL.getpid) return 0x7bn;
+      if (rax === 24) return state.uid;                                       // getuid: the game process measured 1
+      if (rax === 585) return state.sandbox;                                  // is_in_sandbox: no argument, 0 or 1
       if (rax === 362) {                           // kqueue
         if (mode === 'kq_refused') return NEG1;
         this.open = true; return 5n;
@@ -89,7 +91,7 @@ function makeKernel(mode, state) {
 function runScenario(mode) {
   const stage_buf = new ArrayBuffer(STAGE_SIZE);
   const stage_view = new DataView(stage_buf);
-  const state = { view: stage_view };
+  const state = { view: stage_view, uid: 1n, sandbox: 1n };
   if (mode === 'stale') stage_view.setUint32(ERRNO_OFF, 5, true);     // a stale errno from before
   const kernel = makeKernel(mode, state);
   const beacons = [];
@@ -159,8 +161,13 @@ for (const [mode, errno, name] of [['einval', 22, 'EINVAL_handler_rejected_shape
   check(tag + 'K15E_ADD shows the errno pointer __error() returned', !!s.add && new RegExp('errno_ptr=0x' + ERRNO_SLOT.toString(16) + '\\b').test(s.add), s.add || 'none');
   check(tag + 'control close(-1) = -1 with errno 9, ctl_ok=1', !!s.sum && /ctl_close_m1=-1\b/.test(s.sum) && /errno_ctl=9\b/.test(s.sum) && /ctl_ok=1/.test(s.sum), s.sum || 'none');
   check(tag + 'meaning = ' + name, !!s.sum && new RegExp('meaning=' + name + '\\b').test(s.sum), s.sum || 'none');
-  check(tag + 'ends after round 4 (5 plans)', s.rounds.length === 5, 'plans=' + s.rounds.length);
+  check(tag + 'ends after round 5 (6 plans)', s.rounds.length === 6, 'plans=' + s.rounds.length);
   check(tag + 'third reading: kqueueex raw rax 8 with errno 22, the same call the presence table records as 22', !!s.sum && /kqx=8\b/.test(s.sum) && /errno_kqx=22\b/.test(s.sum), s.sum || 'none');
+  const id = s.find(/^K15E_ID /);
+  check(tag + 'identity round: pid, uid and is_in_sandbox read in one beacon', !!id && /pid=123\b/.test(id) && /uid=1\b/.test(id) && /is_in_sandbox=1\b/.test(id), id || 'none');
+  check(tag + 'identity round calls only getpid, getuid and is_in_sandbox, no argument', s.rounds[4] && s.rounds[4].plan.length === 3 &&
+    Number(s.rounds[4].plan[0].rax) === SYSCALL.getpid && Number(s.rounds[4].plan[1].rax) === 24 && Number(s.rounds[4].plan[2].rax) === 585 &&
+    s.rounds[4].plan.every(c => c.args.length === 0));
 }
 
 /* stale: the slot is never updated; the verdict must not name a class */
