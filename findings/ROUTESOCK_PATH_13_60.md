@@ -92,3 +92,20 @@ Scratch scripts under `tmp/rtsock/` (untracked): `common.py`, `s1_validate.py`, 
 `s2b_structs.py`, `s2c_protosw.py`, `s2d_domain.py`, `s2e_block.py`, `s3a_island.py`,
 `s3e_usrreqs.py`, `s3f_stubs.py`, `s3h_index.py`, `xrefs.py`, `kdis.py`, `fnstart.py`,
 `s5_evidence.py`.
+## Addendum 2026-12-15: the copy marked "not determined" is not a leak
+
+`0xae0950`, read from its entry (clean decode through `ret` at `0xae09af`). It takes
+`(mask, src, dst)` and does, in order: `bzero(dst, dst->sa_len)` (`call 0x258ff0` at `0xae0980`,
+length from `byte [rdi]` = the destination's own sa_len); `memcpy(dst, src, src->sa_len)`
+(`call 0x2590b0` at `0xae098f`, length `movzx edx, byte [r14]` = the source's sa_len); then
+overwrites `dst[0]` and `dst[1]` with `mask[0]` and `mask[1]` (sa_len and family).
+
+So the copy's length is the SOURCE's, and the destination was zeroed by its OWN length. If
+`src->sa_len` exceeds `dst->sa_len` the copy runs past the zeroed span: a kernel-internal
+overwrite bounded by two lengths that both come from kernel route objects, neither from the
+request. It copies kernel memory to kernel memory and never hands bytes to userland. Not
+the leak, and not reachable from the request's fields.
+
+With this read, every copy in the decoded 13.60 path is classified, and none reads the
+stack into the reply. The stack residue in the 14.10 reply has no counterpart in the 13.60
+code. That is the measured state: the two kernels differ at the one site that leaks.
