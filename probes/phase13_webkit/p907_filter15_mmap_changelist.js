@@ -125,7 +125,8 @@ function fm_run() {
     flush_beacons();
     plan = [sc(K.KEVENT, [K.kq, K.ev, 1, 0, 0, 0]), call(T.errno_fn, [])];
     }
-  } else {
+  } else if (r === 4) {
+    // the summary round: POC_PREV here is the arena control round's [pid, kevent_arena, errno_ptr]
     if (K.done) { plan = getpid(); }
     else {
     K.r_arena = s64(P[1]);
@@ -144,6 +145,8 @@ function fm_run() {
     flush_beacons();
     plan = getpid();
     }
+  } else {
+    plan = getpid();                         // r >= 5: nothing left (the loop ends at fm_done)
   }
 
   globalThis.POC_TAGS = ['call0', 'call1'];
@@ -151,7 +154,7 @@ function fm_run() {
 }
 
 function fm_done() {
-  return (globalThis.POC_ROUND || 0) >= 5;
+  return (globalThis.POC_ROUND || 0) >= 4;   // the summary round
 }
 
 var poc_run = fm_run;

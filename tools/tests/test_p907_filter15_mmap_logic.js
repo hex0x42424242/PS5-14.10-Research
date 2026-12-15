@@ -148,7 +148,9 @@ for (const mode of ['page_ok', 'page_einval', 'page_fault', 'void', 'store_fizzl
   check('[page_ok] page kevent ret 0, arena control EFAULT', !!s.sum && /kevent_page=0\b/.test(s.sum) && /errno_page=0\b/.test(s.sum) && /errno_arena=14\b/.test(s.sum) && /ctl_ok=1/.test(s.sum), s.sum || 'none');
   check('[page_ok] verdict FILTER15_ATTACHED', !!s.sum && /verdict=FILTER15_ATTACHED\b/.test(s.sum), s.sum || 'none');
   check('[page_ok] kevents hit the page first and the arena second', s.kernel.where.join(',') === 'page,arena', s.kernel.where.join(','));
-  check('[page_ok] ends after round 5 (6 plans)', s.rounds.length === 6, 'plans=' + s.rounds.length);
+  check('[page_ok] ends after round 4 (5 plans)', s.rounds.length === 5, 'plans=' + s.rounds.length);
+  check('[page_ok] exactly one FM_SUM in the run (the console showed two when the summary fell into the else branch)', s.beacons.filter(b => /^FM_SUM /.test(b)).length === 1, 'sums=' + s.beacons.filter(b => /^FM_SUM /.test(b)).length);
+  check('[page_ok] the summary round is 4 and reads the arena control, not the pid', !!s.sum && /kevent_arena=-1\b/.test(s.sum) && /errno_arena=14\b/.test(s.sum), s.sum || 'none');
 }
 {
   const s = runScenario('page_einval');
