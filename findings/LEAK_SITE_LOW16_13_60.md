@@ -34,3 +34,42 @@ NOT ESTABLISHED: which function holds the +0x110 site on 13.60, or that the 13.6
 same function as 14.10's. With no 14.10 base, the low16 of one leaked return address does not
 identify a site in a 14 MB image. The route_output address quoted in the repo
 (0xffffffff80d0a0b0) is on the 14.22 decompile base and is not an RVA into this image.
+
+## Addendum 2026-12-15: re-run on the full live 13.60 capture
+
+Result 2 above said the two neighbour offsets lie "outside the text image, in a region no
+dump covers". That was true of the 14.4 MB `kernel_text.bin`. A larger public capture exists
+and is now on disk: `findings/dumps_13.60/live/kernel-13.60-live.bin.gz` (22.2 MB gz,
+103,468,880 bytes decompressed, md5 of the image `49a383fa2e7af69cd9f1d442f8d1350e`).
+
+Provenance, and a caveat that is NOT resolved:
+- Source: `danthespal/ps5-13.60-kernel-dump` (raw URL in `R0nov4/ps5-kernel-qemu` `fetch_and_build.sh`,
+  line 12, as of that repo's 2026-12-02 state). The earlier source `terrafirma2021/ps5-13.60-kernel-dump`
+  returns 404.
+- It is the Sony 13.60 kernel, by bytes: `r229358/releases/13.60` at offset 0x1a83f40 (VA
+  0xffffffff9fe73f40, consistent with the text base 0xffffffff9e3f0000 that
+  `kernel_diff_13.60_vs_14.22.md` records), plus `SIE CONFIDENTIAL`, `mDBG: Kernel Build ID`,
+  `SceSwapper`. The copyout stub (our RVA 0x2591d0) occurs exactly once, at offset 0x2591d0.
+- CAVEAT: `build_kernel.py` expects a base dump with md5 `ca43f306298bab963974f2c2b028f4b8` and
+  65,224,704 bytes; this file is 103,468,880 bytes with a different md5. Same kernel, larger
+  capture; not the file the QEMU builder verifies. Do not treat the two as interchangeable.
+- Not committed: a 22 MB third-party binary. Kept on disk only, pending the owner's decision.
+
+The neighbour test on the full capture (offsets now all inside the image):
+
+| site (RVA) | qword at +0x1d99b59 | qword at +0x3178559 |
+|---|---|---|
+| 0x4b3db7 | 0x0 | 0x74726f50 |
+| 0x5f3db7 | 0x0 | 0x0 |
+| 0x883db7 | 0x0 | 0x05ed60478c620001 |
+| 0xc73db7 | 0x0 | 0xbc900 |
+
+No candidate is chosen. For every one the +0x1d99b59 slot is zero, which is not a lock class
+(a `lock_class` carries a name pointer and flags). The verdict stands, and with a better
+reason than before: it was never the missing data.
+
+The assumption that was hiding in the 2026-12-14 note: the two deltas were measured on the
+**14.10** leak and applied to the **13.60** image, which only works if the three objects sit at
+the same relative RVAs on both kernels. That is not established, and the 13.60 data needed to
+test it independently (the lock class and `__stack_chk_guard` as objects in this capture) was
+not located. `rtsock` occurs twice in the data region; that is where such a test would start.
