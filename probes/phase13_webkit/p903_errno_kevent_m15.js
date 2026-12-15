@@ -22,16 +22,21 @@
 // CONTROL: close(-1) must leave EBADF = 9, read the same way in the same run. If the
 // control does not read 9, the errno path is not trustworthy and the result says so.
 //
+// THIRD READING: kqueueex(141) with the four zeros p901 called six times (ret 8 each time;
+// findings/SYSENT_PRESENCE_14_10.md records 22 for the game process). The Lua loader reports
+// through its own wrapper, the chain reads raw rax: if errno reads 22 here, the two numbers
+// are the same call seen from two layers and there is no capability difference to chase.
+//
 // ROUND MECHANICS (bench-ext boot.js): round N runs [getpid, ...plan]; round N+1 sees the
 // results as POC_PREV ([0] = getpid, [1] = plan[0], [2] = plan[1]). Re-assignable globals.
 // The kevent add is the only risky call and is beaconed before it fires.
 function kq15e_run() {
   const T = native_context.targets;
   const r = globalThis.POC_ROUND || 0;
-  if (r === 0) globalThis.POC_ROUNDS = 4;
+  if (r === 0) globalThis.POC_ROUNDS = 5;
 
   if (!globalThis.K15E) {
-    globalThis.K15E = { KQUEUE: 0x16a, KEVENT: 0x16b, CLOSE: 6, EV_ADD: 1, EV_ONESHOT: 0x10, kq: 0, add: 'na', e_add: 'na' };
+    globalThis.K15E = { KQUEUE: 0x16a, KQUEUEEX: 0x8d, KEVENT: 0x16b, CLOSE: 6, EV_ADD: 1, EV_ONESHOT: 0x10, kq: 0, add: 'na', e_add: 'na', e_ctl: 'na', ctl: 'na' };
     const K = globalThis.K15E;
     K.ch_add = malloc(0x40);
     for (let i = 0; i < 0x40; i += 4) write32(K.ch_add + i, 0);
@@ -86,18 +91,36 @@ function kq15e_run() {
     // control: close(-1) must leave EBADF (9) where __error() points
     plan = [sc(K.CLOSE, [-1]), call(T.errno_fn, [])];
     }
+  } else if (r === 3) {
+    if (K.done) {
+      plan = getpid();
+    } else {
+    const c = readErrnoAt(P[2], 'ERRNO_CTL');
+    K.e_ctl = c.val;
+    K.ctl = s64(P[1]);
+    beacon('K15E_CTL', 'ctl_close_m1=' + K.ctl + '|errno_ptr=' + c.ptr + '|errno=' + c.val + '|ctl_ok=' + (c.val === '9' ? 1 : 0) + '|done=1');
+    flush_beacons();
+    // third reading: kqueueex with the same four zeros p901 called six times (ret 8 each time).
+    // If errno reads 22 here, the 8 is what the stub returns on that path and the presence
+    // table's 22 (the Lua loader's own wrapper) is the same call seen from another layer.
+    plan = [sc(K.KQUEUEEX, [0, 0, 0, 0]), call(T.errno_fn, [])];
+    }
   } else {
     if (K.done) {
       plan = getpid();                       // kqueue refused: the summary already went out in round 1
     } else {
-    const c = readErrnoAt(P[2], 'ERRNO_CTL');
+    // the errno slot is ONE per thread and every call rewrites it: the control value was read in
+    // round 3 (K.e_ctl) and must not be re-read here, after kqueueex has overwritten the slot
+    const c = { val: K.e_ctl };
+    const x = readErrnoAt(P[2], 'ERRNO_KQX');
     const ctlOk = c.val === '9';
     const e = Number(K.e_add);
     const meaning = K.add !== -1 ? 'add_did_not_fail' : e === 22 ? 'EINVAL_handler_rejected_shape'
       : e === 1 ? 'EPERM_sandbox' : e === 78 ? 'ENOSYS_no_handler' : 'unclassified_' + K.e_add;
     beacon('K15E_SUM', 'kqfd=' + K.kq + '|add=' + K.add + '|errno_add=' + K.e_add +
-      '|ctl_close_m1=' + s64(P[1]) + '|errno_ctl=' + c.val + '|ctl_ok=' + (ctlOk ? 1 : 0) +
-      '|meaning=' + (ctlOk ? meaning : 'UNTRUSTED_errno_path') + '|alive=1|done=1');
+      '|ctl_close_m1=' + K.ctl + '|errno_ctl=' + K.e_ctl + '|ctl_ok=' + (ctlOk ? 1 : 0) +
+      '|meaning=' + (ctlOk ? meaning : 'UNTRUSTED_errno_path') +
+      '|kqx=' + s64(P[1]) + '|errno_kqx=' + x.val + '|alive=1|done=1');
     flush_beacons();
     plan = getpid();
     }
@@ -108,7 +131,7 @@ function kq15e_run() {
 }
 
 function kq15e_done() {
-  return (globalThis.POC_ROUND || 0) >= 3;
+  return (globalThis.POC_ROUND || 0) >= 4;
 }
 
 var poc_run = kq15e_run;

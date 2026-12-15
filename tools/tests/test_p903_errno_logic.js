@@ -64,6 +64,11 @@ function makeKernel(mode, state) {
         if (mode !== 'stale') state.view.setUint32(ERRNO_OFF, 9, true);   // EBADF
         return NEG1;
       }
+      if (rax === 141) {                          // kqueueex(0,0,0,0): raw rax 8, errno 22 -- the hypothesis under test
+        if (args.length !== 4 || a.some(x => x !== 0)) throw new Error('ABI-VIOLATION: kqueueex must be called with four zeros');
+        if (mode !== 'stale') state.view.setUint32(ERRNO_OFF, 22, true);  // the error path writes EINVAL
+        return 8n;
+      }
       if (rax === 363) {                           // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
         if (!this.open || a[0] !== 5) throw new Error('MODEL-VIOLATION: kevent on an unopened kq');
         if (args.length !== 6 || a[2] !== 1 || a[3] !== 0 || a[4] !== 0 || a[5] !== 0) throw new Error('ABI-VIOLATION: kevent add shape');
@@ -154,7 +159,8 @@ for (const [mode, errno, name] of [['einval', 22, 'EINVAL_handler_rejected_shape
   check(tag + 'K15E_ADD shows the errno pointer __error() returned', !!s.add && new RegExp('errno_ptr=0x' + ERRNO_SLOT.toString(16) + '\\b').test(s.add), s.add || 'none');
   check(tag + 'control close(-1) = -1 with errno 9, ctl_ok=1', !!s.sum && /ctl_close_m1=-1\b/.test(s.sum) && /errno_ctl=9\b/.test(s.sum) && /ctl_ok=1/.test(s.sum), s.sum || 'none');
   check(tag + 'meaning = ' + name, !!s.sum && new RegExp('meaning=' + name + '\\b').test(s.sum), s.sum || 'none');
-  check(tag + 'ends after round 3 (4 plans)', s.rounds.length === 4, 'plans=' + s.rounds.length);
+  check(tag + 'ends after round 4 (5 plans)', s.rounds.length === 5, 'plans=' + s.rounds.length);
+  check(tag + 'third reading: kqueueex raw rax 8 with errno 22, the same call the presence table records as 22', !!s.sum && /kqx=8\b/.test(s.sum) && /errno_kqx=22\b/.test(s.sum), s.sum || 'none');
 }
 
 /* stale: the slot is never updated; the verdict must not name a class */
