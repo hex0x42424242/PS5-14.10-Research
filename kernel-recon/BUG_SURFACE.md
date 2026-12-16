@@ -150,7 +150,7 @@ STATUS: UNPROVEN HYPOTHESIS. A real lifetime anomaly is confirmed by static anal
 
 ### Mechanism
 
-`dce_open` allocates a device context and stores it in thread-local storage and a global list keyed by PID. `dce_close` is 8 bytes (`xor eax,eax; ret`) and frees NOTHING, so the context and any ioctl-created objects are orphaned on close with no reference counting. Four ungated ioctls operate on that orphaned context. The hypothesis is that an orphaned-context lifetime mismatch becomes a UAF (findings/kernel/dce_hid_analysis_2026-12-07.md; findings/state/DISCOVERIES.md L92).
+`dce_open` allocates a device context and stores it in thread-local storage and a global list keyed by PID. `dce_close` is 8 bytes (`xor eax,eax; ret`) and frees NOTHING, so the context and any ioctl-created objects are orphaned on close with no reference counting. **[CORRECTED 2026-12-16, `SESSION_2026-12-14.md` section 2u, from the 13.60 image: the list is not keyed by PID -- it is one context per `open`, with the owning PID stored at `ctx+0x80`; there IS a reference count at `ctx+0x28` (`inc` in `dce_open`, `dec; jne skip-free` at the head of a destroy routine that unlinks and frees correctly); the defect is that `dce_close` (7 bytes in 13.60, the same body with a frame pointer) never calls that routine, so the count only rises. The result is an unbounded, sandbox-driven leak, not a UAF.]** Four ungated ioctls operate on that orphaned context. The hypothesis is that an orphaned-context lifetime mismatch becomes a UAF (findings/kernel/dce_hid_analysis_2026-12-07.md; findings/state/DISCOVERIES.md L92).
 
 ### Functions / RVAs / names (14.22, [I] carryover)
 
