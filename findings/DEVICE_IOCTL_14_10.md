@@ -166,6 +166,16 @@ would show up in `283a` as a change in the watched page, and none did.
 No overflow: the write length matches the declared length for all twenty-five
 commands, and the four struct commands write inside their own structures.
 
+**ERRATUM 2026-12-16: "twenty-five commands" is twenty-six, and the sweep could not have found
+the twenty-sixth.** `0xC0108102` is inside the space `284a` covered (direction `0xC0`, length
+`0x10`, group `0x81`, command `0x02`) and was called there with a valid page; it did not
+answer, so it was not in the table. It answers on 14.10 -- returns `0`, process alive, 3/3 --
+once the process holds a `PROT_GPU` mapping (`SESSION_2026-12-14.md` section 2r, p919, from
+WebContent). The command depends on process state that the Lua loader never had. Its argument
+was ` {0, 1, ibd}` with an indirect-buffer descriptor; nothing was copied to the destination
+on that run, and whether it submits at all is open (section 2r). A command that is silent
+without a precondition is not evidence that the precondition does not exist.
+
 The device surface is real and reachable - a game process can call twenty-five
 graphics-driver commands with structures it controls, including one of 2184
 bytes - but they are struct fillers. The driver copies in a fixed number of
