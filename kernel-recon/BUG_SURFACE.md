@@ -174,7 +174,7 @@ STATUS: UNPROVEN HYPOTHESIS. A real lifetime anomaly is confirmed by static anal
 ### Related (for completeness, same analysis doc)
 
 - HID ioctl `0x80084803` is UNGATED (`hid_ioctl` = `0xffffffff808a5080`, size 5536, RVA `0x695080`; handler FUN_80c75230, 209B) but FULLY decompiled and bounds-checked (arg1 <= 7, secondary index <= 0x17). NOT an OOB (findings/kernel/dce_hid_analysis_2026-12-07.md "/dev/hid"; findings/state/DISCOVERIES.md L93). [I]
-- `workspace_ctrl(722)` is ungated (global-state check only) but mutex/condvar synchronized with validated copyout and internal-only vnode pointer. NO exploitable bug (findings/kernel/dce_hid_analysis_2026-12-07.md "workspace_ctrl"). [I]
+- `workspace_ctrl(722)` is ungated (global-state check only) but mutex/condvar synchronized with validated copyout and internal-only vnode pointer. NO exploitable bug (findings/kernel/dce_hid_analysis_2026-12-07.md "workspace_ctrl"). [I] **[NUMBER CORRECTED 2026-12-16: `workspace_ctrl` is syscall 9605 in the 14.22 named map (`0xffffffff8085cc40,9605,sys_workspace_ctrl`); 722 is `dpfs2_truncate_file` (`0xffffffff80a046c0`). Neither exists in the 13.60 sysent (679 entries, 0..678), so neither can be re-read on this machine; the analysis note's body is from the 14.22 ELF on a drive not attached here. The "722" in the note and in this lead is a mislabel; the function it describes (filesystem lookups, workspace creation with a copied path and a vnode lookup) is the workspace controller.]**
 
 ### Verdict
 

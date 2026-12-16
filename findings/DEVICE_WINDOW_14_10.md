@@ -123,7 +123,8 @@ Does not:
 - Break W^X. `548` refuses any protection carrying bit `0x4`, and `max_prot` refuses lowering an
   execute-only entry.
 - Drive the GPU. The device windows are RAM mirrors of an init table and an empty pool, so
-  writing them does not program hardware; every GPU ioctl is refused (`findings/DEVICE_IOCTL_14_10.md`).
+  writing them does not program hardware; every GPU ioctl **that was swept with no GPU mapping in
+  the process** is refused (`findings/DEVICE_IOCTL_14_10.md`). **[ERRATUM 2026-12-16, `SESSION_2026-12-14.md` 2r-2t: not every one. `ioctl(/dev/gc, 0xC0108102)` returns 0 once the process holds a `PROT_GPU` mapping (17/17 from WebContent); it validates the indirect-buffer list, rewrites each entry pointer with the context's VMID, and returns because the driver context has no command ring (`*(ctx+0x10) == NULL`), which no ioctl creates. So the conclusion stands -- the GPU cannot be driven from this entry -- but "every GPU ioctl is refused" is not how it is closed.]**
 
 ## 6. Open questions
 
