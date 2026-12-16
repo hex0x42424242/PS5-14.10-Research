@@ -1,5 +1,14 @@
 // p913 -- is kevent filter -15 a timer whose timespec address is `data`? (bench hex0x42424242, 2026-12-16)
 //
+// !!! DO NOT RUN AS WRITTEN !!! (2026-12-16)
+// Round 5 issues a receive-only kevent: kevent(kq, 0, 0, ev, 1, &zero_timespec). findings/DEAD_ENDS.md:73
+// records exactly this call (probe 1473b, 2026-11-09): it NEVER RETURNS on 14.10, it blocked the
+// loader thread, and the console had to be powered off at the wall. The dry-run cannot see this
+// (its model returns from the poll), which is why the probe reached commit. It was never served
+// to the console. To reuse it, the poll has to become a shape that is known to return: p901's
+// setsockopt(SO_RCVTIMEO {1s,0}) on the kqueue before the poll, or the poll dropped and the
+// verdict settled on the attach return alone. Fix that, re-run the dry-run, then serve.
+//
 // WHY: sections 2c to 2e measured EFAULT for filter -15 whatever the ident and whatever the
 // buffer, and closed the filter with "nothing in the corpus says what it dereferences".
 // Section 2l read the 13.60 image: slot -15 is populated, its attach does
