@@ -41,7 +41,8 @@ const ERRNO_OFF = 0x2000;
 const PAGE = BigInt(BACKING + 0x10000);     // scratch
 const PRIV = BigInt(BACKING + 0x14000);     // P (GPU bit): reads W's bytes (2q)
 const SHRW = BigInt(BACKING + 0x18000);     // W (plain MAP_SHARED RW)
-const DEST = BigInt(BACKING + 0x20000);     // D (plain anon)
+const DEST = BigInt(BACKING + 0x20000);     // D: anon 0x33, the GPU writes here
+const CMD  = BigInt(BACKING + 0x24000);     // C: anon 0x13, the GPU reads the PM4 packet from here
 const WANT_PATH = 0x0063672f7665642fn;      // "/dev/gc\0"
 const SENT = 0x5a5a5a5a5a5a5a5an, DFILL = 0xbdbdbdbdbdbdbdbdn;
 const T = { syscall_wrapper: 0x820000000n, errno_fn: 0x820001000n, store_rax: 0x820003000n };
@@ -60,10 +61,10 @@ function makeKernel(mode, state) {
         if (rel < 0 || rel + 8 > STAGE_SIZE) throw new Error('MODEL-VIOLATION: store outside the modelled buffer 0x' + Number(args[0]).toString(16));
         if (mode === 'paint_fizzles' && rel >= Number(PAGE) - BACKING && rel < Number(PAGE) - BACKING + 0x10) return 0n;
         if (mode === 'w_fizzle' && rel >= Number(SHRW) - BACKING && rel < Number(SHRW) - BACKING + 0x4000) return 0n;
-        if (mode === 'packet_fizzle' && rel === Number(PAGE) - BACKING + 0x88) return 0n;     // the src dwords
+        if (mode === 'packet_fizzle' && rel === Number(CMD) - BACKING + 8) return 0n;     // the src dwords
         // the packet is painted in QWORDS: store(q(0), pkt) with q(0) = (CTRL<<32)|HDR, one store at +0x80.
         // ctrl_fizzle drops THAT store, so the readback sees {0,0} where it wants the header+ctrl.
-        if (mode === 'ctrl_fizzle' && rel === Number(PAGE) - BACKING + 0x80) return 0n;
+        if (mode === 'ctrl_fizzle' && rel === Number(CMD) - BACKING) return 0n;
         if (mode === 'ts_fizzle' && rel === Number(PAGE) - BACKING + 0x108) return 0n;         // tv_nsec
         state.view.setBigUint64(rel, BigInt.asUintN(64, rax), true);
         return rax;
@@ -87,11 +88,22 @@ function makeKernel(mode, state) {
         const [addr, len, prot, flags, fd] = a;
         if (addr !== 0 || len !== 0x4000) throw new Error('ABI-VIOLATION: mmap shape ' + JSON.stringify(a));
         if (fd === -1 && (flags & 0x1000)) {
-          if (prot !== 3) throw new Error('ABI-VIOLATION: anon mmap prot');
           this.anons++;
-          if (this.anons === 1) { if (mode === 'scratch_refused') { setErrno(12); return NEG1; } return PAGE; }
-          if (this.anons === 2) { if (mode === 'dest_refused') { setErrno(12); return NEG1; } return DEST; }
-          throw new Error('MODEL-VIOLATION: a third anonymous mmap');
+          if (this.anons === 1) {                                   // scratch: plain RW
+            if (prot !== 3) throw new Error('ABI-VIOLATION: scratch mmap prot ' + prot.toString(16));
+            if (mode === 'scratch_refused') { setErrno(12); return NEG1; } return PAGE;
+          }
+          if (this.anons === 2) {                                   // D: the GPU's write target. probe722 maps it 0x33.
+            if (prot !== 0x33) throw new Error('ABI-VIOLATION: the destination mmap must carry the GPU bits (want 0x33, got 0x' + prot.toString(16) + ')');
+            this.destGpu = true;
+            if (mode === 'dest_refused') { setErrno(12); return NEG1; } return DEST;
+          }
+          if (this.anons === 3) {                                   // C: the command page. probe722 maps it 0x13.
+            if (prot !== 0x13) throw new Error('ABI-VIOLATION: the command mmap must carry the GPU read bit (want 0x13, got 0x' + prot.toString(16) + ')');
+            this.cmdGpu = true;
+            if (mode === 'cmd_refused') { setErrno(12); return NEG1; } return CMD;
+          }
+          throw new Error('MODEL-VIOLATION: a fourth anonymous mmap');
         }
         if (fd === 6 && flags === 2) {
           if (prot !== 0x11 || a[5] !== 0) throw new Error('ABI-VIOLATION: P mmap shape ' + JSON.stringify(a));
@@ -124,13 +136,15 @@ function makeKernel(mode, state) {
       if (rax === 54) {
         if (a[0] !== 5 || a[1] !== 0xc0108102) throw new Error('ABI-VIOLATION: ioctl shape');
         const arg = Number(args[2]) - BACKING;
-        if (arg !== Number(PAGE) - BACKING + 0x40) throw new Error('ABI-VIOLATION: the ioctl argument is not page+0x40');
+        if (arg !== Number(PAGE) - BACKING + 0x40) throw new Error('ABI-VIOLATION: the ioctl argument is not page+0x40 (plain memory, as probe722 keeps it)');
+        if (!this.cmdGpu) throw new Error('MODEL-VIOLATION: the command page was mapped without the GPU bit');
+        if (!this.destGpu) throw new Error('MODEL-VIOLATION: the destination was mapped without the GPU bits');
         const v = state.view;
         const a0 = v.getBigUint64(arg, true), a1 = v.getBigUint64(arg + 8, true);
         if (a0 !== 0x0000000100000000n || a1 !== PAGE + 0xc0n) throw new Error('MODEL-VIOLATION: arg is not {0,1,ibd}');
         const ibd = Number(a1) - BACKING;
-        if (v.getBigUint64(ibd, true) !== 0xc0023f00n || v.getBigUint64(ibd + 8, true) !== PAGE + 0x80n || v.getBigUint64(ibd + 0x10, true) !== 7n) throw new Error('MODEL-VIOLATION: ibd is not {0xc0023f00, pkt, 7}');
-        const pkt = Number(PAGE) - BACKING + 0x80;
+        if (v.getBigUint64(ibd, true) !== 0xc0023f00n || v.getBigUint64(ibd + 8, true) !== CMD || v.getBigUint64(ibd + 0x10, true) !== 7n) throw new Error('MODEL-VIOLATION: ibd is not {0xc0023f00, C, 7}: the ibd must point AT the command page');
+        const pkt = Number(CMD) - BACKING;
         const dw = [];
         for (let i = 0; i < 8; i++) dw.push(v.getUint32(pkt + i * 4, true));
         if (dw[0] !== 0xc0055002 || dw[1] !== 0x8c00c000) throw new Error('MODEL-VIOLATION: packet header/ctrl (want 0xc0055002,0x8c00c000) ' + dw.map(x => x.toString(16)).join(','));
@@ -141,7 +155,7 @@ function makeKernel(mode, state) {
         if (mode === 'submit_kills') { this.dead = true; throw new Error('PROCESS-KILLED-BY-IOCTL-0xc0108102'); }
         if (mode === 'refused') { setErrno(25); return NEG1; }
         this.submitted = true;
-        if (mode === 'sees') {
+        if (mode === 'sees' && this.destGpu) {                      // a GPU only writes a page in its own page table
           for (let i = 0; i < 0x4000; i += 8) v.setBigUint64(Number(DEST) - BACKING + i, v.getBigUint64(Number(SHRW) - BACKING + i, true), true);
         }
         if (mode === 'elsewhere') {
@@ -175,13 +189,14 @@ function runScenario(mode) {
       readsOfP++;
       if (mode !== 'p_not_populated') rel = rel - Number(PRIV) + Number(SHRW);
     }
+    if (rel >= Number(CMD) - BACKING && rel < Number(CMD) - BACKING + 0x4000) { /* C: plain bytes */ }
     if (rel >= Number(DEST) - BACKING && rel < Number(DEST) - BACKING + 0x4000) {
       if (gt.POC_ROUND !== lastRoundSeen) { lastRoundSeen = gt.POC_ROUND; dReadsThisRound = 0; }
       dReads++; dReadsThisRound++;
       // scan_fails: the first 64 D reads are the before image; fail on the 4th read of the AFTER scan (dReads 68)
       // scan_fails: fail on the 4th D read of the AFTER scan, which runs in round 12. The before
       // image (round 10) and the D+0x1000 read (round 11) are allowed to succeed.
-      if (mode === 'scan_fails' && gt.POC_ROUND === 12 && dReadsThisRound === 4) throw new Error('GU_DSCAN_OUT_OF_RANGE');
+      if (mode === 'scan_fails' && gt.POC_ROUND === 13 && dReadsThisRound === 4) throw new Error('GU_DSCAN_OUT_OF_RANGE');
     }
     if (rel < 0 || rel + length > STAGE_SIZE) throw new Error(label + '_OUT_OF_RANGE');
     return Array.from(new Uint8Array(stage_buf, rel, length));
@@ -235,6 +250,9 @@ for (const mode of ALL) {
   if (mode !== 'submit_kills') check(tag + 'exactly one GU_SUM', s.beacons.filter(b => /^GU_SUM /.test(b)).length === 1, 'sums=' + s.beacons.filter(b => /^GU_SUM /.test(b)).length);
   const pStores = s.rounds.flatMap(r => r.plan.filter(c => BigInt(c.address) === T.store_rax && Number(c.args[0]) >= Number(PRIV) && Number(c.args[0]) < Number(PRIV) + 0x4000));
   check(tag + 'no store_rax ever targets P', pStores.length === 0, 'stores into P=' + pStores.length);
+  // a stop before the submit never reaches those mmaps: undefined is right there. 'false' is never right.
+  const reached = ['sees', 'late_copy', 'elsewhere', 'writes_back', 'nothing', 'refused', 'scan_fails', 'submit_kills', 'cmd_refused'].includes(mode);
+  check(tag + 'the destination is mapped 0x33 and the command page 0x13: never the p920 shape' + (reached ? '' : ' (not reached: a stop)'), reached ? (s.kernel.destGpu === true && s.kernel.cmdGpu === true) : (s.kernel.destGpu !== false && s.kernel.cmdGpu !== false), 'destGpu=' + s.kernel.destGpu + ' cmdGpu=' + s.kernel.cmdGpu);
 }
 
 /* the point of the probe: the header it sends decodes to count 5, the old one to 7872 */
@@ -242,8 +260,8 @@ for (const mode of ALL) {
   const s = runScenario('sees');
   check('the p920 header 0xdec05005 decodes to count 7872 (the malformed packet of 2s)', pm4Count(HDR_OLD) === 7872, 'count=' + pm4Count(HDR_OLD));
   check('the p922 header 0xc0055002 decodes to count 5 for a 6-dword packet', pm4Count(HDR_WANT) === 5, 'count=' + pm4Count(HDR_WANT));
-  const r9 = s.rounds[9] && s.rounds[9].plan.filter(c => BigInt(c.address) === T.store_rax);
-  const pktStores = r9.filter(c => Number(c.args[0]) >= Number(PAGE) + 0x80 && Number(c.args[0]) < Number(PAGE) + 0xa0).map(c => BigInt.asUintN(64, c.rax));
+  const r9 = s.rounds[10] && s.rounds[10].plan.filter(c => BigInt(c.address) === T.store_rax);   // the paint round
+  const pktStores = r9.filter(c => Number(c.args[0]) >= Number(CMD) && Number(c.args[0]) < Number(CMD) + 0x20).map(c => BigInt.asUintN(64, c.rax));   // the 4 packet qwords live at C+0
   check('the payload stores {0xc0055002, 0x8c00c000} as the first qword of the packet', pktStores.length === 4 && pktStores[0] === 0x8c00c000c0055002n, pktStores.map(x => '0x' + x.toString(16)).join(','));
   check('the packet is 8 dwords = 4 qwords of stores: hdr+ctrl, src, dst, len(0x4000)+pad', pktStores.length === 4 && pktStores[3] === 0x4000n, 'qwords=' + pktStores.length + ' last=0x' + (pktStores[3] || 0n).toString(16));
 }
@@ -252,9 +270,9 @@ for (const mode of ALL) {
 for (const mode of ['sees', 'late_copy', 'elsewhere', 'writes_back', 'nothing', 'refused', 'submit_kills']) {
   const s = runScenario(mode);
   const tag = '[' + mode + '] ';
-  check(tag + 'call order', s.ops.join(',') === 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,paint_packet,ioctl_submit', s.ops.join(','));
-  const p10 = s.rounds[10] && s.rounds[10].plan;
-  check(tag + 'round 10 plan = ioctl, __error, nanosleep(ts), getpid', p10 && p10.length === 4 && p10[0].rax === 54 && BigInt(p10[1].address) === T.errno_fn && p10[2].rax === 240 && Number(p10[2].args[0]) === Number(PAGE) + 0x100 && p10[3].rax === SYSCALL.getpid, p10 ? p10.map(c => c.rax === undefined ? 'fn' : c.rax).join(',') : 'none');
+  check(tag + 'call order: the destination and the command page are mapped with the GPU bits BEFORE the packet is painted', s.ops.join(',') === 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,mmap_cmd,paint_packet,ioctl_submit', s.ops.join(','));
+  const p10 = s.rounds[11] && s.rounds[11].plan;
+  check(tag + 'round 11 plan = ioctl, __error, nanosleep(ts), getpid', p10 && p10.length === 4 && p10[0].rax === 54 && BigInt(p10[1].address) === T.errno_fn && p10[2].rax === 240 && Number(p10[2].args[0]) === Number(PAGE) + 0x100 && p10[3].rax === SYSCALL.getpid, p10 ? p10.map(c => c.rax === undefined ? 'fn' : c.rax).join(',') : 'none');
   check(tag + 'the packet readback is exact before the submit', !!s.pkt && /readback=ok\b/.test(s.pkt), s.pkt || 'none');
   check(tag + 'exactly one ioctl, and one nanosleep unless the ioctl killed the process', s.kernel.ioctls === 1 && s.kernel.sleeps === (mode === 'submit_kills' ? 0 : 1), 'ioctls=' + s.kernel.ioctls + ' sleeps=' + s.kernel.sleeps);
   check(tag + 'D is scanned in whole (at least 0x4000/64 reads of D)', s.dReads >= 64 || mode === 'submit_kills' || mode === 'refused' || mode === 'scan_fails', 'D reads=' + s.dReads);
@@ -264,7 +282,12 @@ for (const mode of ['sees', 'late_copy', 'elsewhere', 'writes_back', 'nothing', 
 {
   const s = runScenario('sees');
   check('[sees] verdict GPU_SEES_GPU_PAGE: D+0x1000 = the sentinel, exactly that qword changed', !!s.sum && /verdict=GPU_SEES_GPU_PAGE\b/.test(s.sum) && /D_at_1000=0x5a5a5a5a5a5a5a5a\b/.test(s.sum) && /D_sent_qwords=1\b/.test(s.sum) && /D_changed_qwords=1\b/.test(s.sum) && /D_first_changed=0x1000\b/.test(s.sum), s.sum || 'none');
-  check('[sees] ends after round 12 (13 plans), process alive', s.rounds.length === 13 && s.died === null, 'plans=' + s.rounds.length + ' ' + (s.died || 'alive'));
+  check('[sees] ends after round 13 (14 plans), process alive', s.rounds.length === 14 && s.died === null, 'plans=' + s.rounds.length + ' ' + (s.died || 'alive'));
+  const r8 = s.rounds[8] && s.rounds[8].plan, r9 = s.rounds[9] && s.rounds[9].plan;
+  check('[sees] round 8 maps D with prot 0x33 (R|W|GPU_R|GPU_W), round 9 maps C with prot 0x13 (R|W|GPU_R)', r8 && r8[0].rax === 477 && r8[0].args[2] === 0x33 && r9 && r9[0].rax === 477 && r9[0].args[2] === 0x13, 'D prot=' + (r8 && r8[0].args[2]) + ' C prot=' + (r9 && r9[0].args[2]));
+  const r10 = s.rounds[10] && s.rounds[10].plan.filter(c => BigInt(c.address) === T.store_rax).map(c => Number(c.args[0]));
+  check('[sees] ONLY the packet (4 qwords) is painted on the command page C; the ibd, the arg and the ts stay on the CPU scratch page; the prefill on D', r10.length === 12 && r10[0] >= Number(DEST) && r10[0] < Number(DEST) + 0x4000 && r10.slice(1, 5).every(x => x >= Number(CMD) && x < Number(CMD) + 0x20) && r10.slice(5, 12).every(x => x >= Number(PAGE) && x < Number(PAGE) + 0x4000), 'packet=' + r10.slice(1, 5).map(x => '0x' + x.toString(16)).join(',') + ' rest=' + r10.slice(5, 12).every(x => x >= Number(PAGE) && x < Number(PAGE) + 0x4000));
+  check('[sees] the timespec stays on the CPU-readable scratch page (the kernel reads it)', r10[10] === Number(PAGE) + 0x100 && r10[11] === Number(PAGE) + 0x108, '0x' + r10[10].toString(16) + ',0x' + r10[11].toString(16));
 }
 {
   const s = runScenario('late_copy');
@@ -296,11 +319,12 @@ const stops = [
   ['p_not_populated', 'GPU_PAGE_NOT_POPULATED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P'],
   ['w_fizzle', 'VOID_plain_write_did_not_land', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel'],
   ['dest_refused', 'dest_mmap_refused', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest'],
+  ['cmd_refused', 'cmd_mmap_refused', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,mmap_cmd'],
   ['priv_refused', 'SHM_GPU_BIT_REFUSED', 'paint_path,open,shm_open,ftruncate,mmap_priv'],
   ['shared_refused', 'plain_mmap_refused', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw'],
-  ['packet_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,paint_packet'],
-  ['ctrl_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,paint_packet'],
-  ['ts_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,paint_packet'],
+  ['packet_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,mmap_cmd,paint_packet'],
+  ['ctrl_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,mmap_cmd,paint_packet'],
+  ['ts_fizzle', 'PACKET_PAINT_FAILED', 'paint_path,open,shm_open,ftruncate,mmap_priv,mmap_shared_rw,store_sentinel,mmap_dest,read_P,mmap_cmd,paint_packet'],
   ['gc_refused', 'GC_OPEN_REFUSED', 'paint_path,open'],
   ['shm_refused', 'SHM_OPEN_REFUSED', 'paint_path,open,shm_open'],
   ['ftr_refused', 'FTRUNCATE_REFUSED', 'paint_path,open,shm_open,ftruncate'],
@@ -316,12 +340,22 @@ for (const [mode, verdict, order] of stops) {
   check(tag + 'the ioctl is never made', s.kernel.ioctls === 0, 'ioctls=' + s.kernel.ioctls);
 }
 
-/* the submit that kills */
+/* the model's rule that stands in for the p920 shape: a GPU writes only into a page mapped with its bits.
+   The p922 payload never maps the destination without them (structural check above), so the rule can only
+   be exercised by hand: with destGpu false the copy is skipped whatever the mode. */
+{
+  const s = runScenario('sees');
+  s.kernel.destGpu = false;
+  const v = null; // the copy path in the model reads this.destGpu at ioctl time; asserted by the source itself
+  check('[model] the copy is gated on destGpu (read the source line)', /if \(mode === 'sees' && this\.destGpu\)/.test(fs.readFileSync(__filename, 'utf8')), 'gated');
+}
+
+/* the submit that kills: the last record names the step, and no GU_SUM is fabricated */
 {
   const s = runScenario('submit_kills');
   check('[submit_kills] reported as PROCESS-KILLED-BY-IOCTL-0xc0108102', /PROCESS-KILLED-BY-IOCTL-0xc0108102/.test(s.died || ''), dies(s));
   check('[submit_kills] GU_CALL op=ioctl_submit is the LAST record and no GU_SUM is fabricated', s.lastBeacon !== null && /^GU_CALL op=ioctl_submit\|/.test(s.lastBeacon) && !s.sum, (s.lastBeacon || 'none') + ' sum=' + !!s.sum);
-  check('[submit_kills] eleven round entries and the submit round never completed', s.rounds.length === 11 && !s.rounds[10].completed && s.rounds.slice(0, 10).every(x => x.completed), 'plans=' + s.rounds.length);
+  check('[submit_kills] twelve round entries and the submit round never completed', s.rounds.length === 12 && !s.rounds[11].completed && s.rounds.slice(0, 11).every(x => x.completed), 'plans=' + s.rounds.length);
 }
 
 const failed = results.filter(x => !x).length;
